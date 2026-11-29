@@ -1,0 +1,95 @@
+/* Design tokens — carried over from v1 (sidebar #3D4F7C, active #4A6FA5, page #F5F6FA). */
+:root {
+  --navy: #3d4f7c;
+  --navy-active: #4a6fa5;
+  --navy-dark: #33436a;
+  --accent: #4a90d9;
+  --accent-soft: #ebf3ff;
+  --page: #f5f6fa;
+  --surface: #ffffff;
+  --surface-muted: #f8f9fc;
+  --border: #e3e6ee;
+  --border-strong: #d0d3dc;
+  --text: #333333;
+  --text-muted: #7a8194;
+  --text-faint: #a3a9b8;
+  --link: #5a6fa0;
+
+  --success: #2e7d32;
+  --success-soft: #edf7ed;
+  --danger: #c62828;
+  --danger-soft: #feeceb;
+  --warning: #b36b00;
+  --warning-soft: #fff4e0;
+  --info: #1565c0;
+  --info-soft: #e8f1fc;
+  --neutral-soft: #eef0f5;
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --shadow: 0 1px 2px rgba(20, 30, 60, 0.04), 0 2px 8px rgba(20, 30, 60, 0.05);
+  --shadow-lg: 0 12px 40px rgba(20, 30, 60, 0.18);
+  --sidebar-width: 232px;
+  --font: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.45;
+  background: var(--page);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

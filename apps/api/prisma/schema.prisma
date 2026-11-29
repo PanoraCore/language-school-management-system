@@ -1,0 +1,1072 @@
+// Language School Management System v2 — PostgreSQL schema
+//
+// Conventions
+//  - ids are cuid strings; tables are snake_case plurals (@@map)
+//  - money is Decimal(10,2) GBP; calendar dates are @db.Date; wall-clock times are 'HH:MM' strings
+//  - academic & financial history uses onDelete: Restrict; pure child rows use Cascade
+//  - users are deactivated (isActive = false), never hard-deleted
+//  - enum values must match packages/shared/src/enums.ts
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  STAFF
+  TEACHER
+  STUDENT
+}
+
+enum Permission {
+  STUDENTS
+  EMPLOYEES
+  COURSES
+  TIMETABLE
+  FINANCE
+  ACCOMMODATION
+  MEETINGS_TASKS
+  SCHOOL_SETTINGS
+}
+
+enum CefrLevel {
+  A1
+  A2
+  B1
+  B2
+  C1
+  C2
+}
+
+enum CourseStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum EnrolmentStatus {
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+}
+
+enum RoomType {
+  CLASSROOM
+  LAB
+  MEETING_ROOM
+  HALL
+  OTHER
+}
+
+enum LessonStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+}
+
+enum AssessmentType {
+  QUIZ
+  TEST
+  MIDTERM
+  FINAL_EXAM
+  ORAL
+  PROJECT
+  OTHER
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  RETURNED
+}
+
+enum ResourceType {
+  FILE
+  LINK
+}
+
+enum MeetingResponse {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TaskStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum LeaveType {
+  ANNUAL
+  SICK
+  MATERNITY
+  PATERNITY
+  UNPAID
+  OTHER
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum EventType {
+  EVENT
+  EXAM
+  DEADLINE
+  HOLIDAY
+  OTHER
+}
+
+enum EventAudience {
+  ALL
+  EMPLOYEES
+  STUDENTS
+  COURSE
+}
+
+enum PlacementStatus {
+  BOOKED
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CARD
+  CASH
+  DIRECT_DEBIT
+}
+
+enum PaymentStatus {
+  COMPLETED
+  PENDING
+  FAILED
+  REFUNDED
+}
+
+enum IncomeCategory {
+  TUITION
+  ACCOMMODATION
+  ADMIN_FEE
+  GRANT
+  OTHER
+}
+
+enum ExpenseCategory {
+  RENT
+  UTILITIES
+  SALARIES
+  SUPPLIES
+  MARKETING
+  IT
+  INSURANCE
+  OTHER
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+  COURSE
+}
+
+// ─── Identity & people ────────────────────────────────────────────────────────
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique // always stored lower-case
+  passwordHash       String
+  role               Role
+  firstName          String    @db.VarChar(80)
+  lastName           String    @db.VarChar(80)
+  phone              String?   @db.VarChar(40)
+  profileImageId     String?   @unique
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  profileImage    FileAsset?       @relation("ProfileImage", fields: [profileImageId], references: [id], onDelete: SetNull)
+  employeeProfile EmployeeProfile?
+  studentProfile  StudentProfile?
+  refreshTokens   RefreshToken[]
+  documents       PersonDocument[] @relation("DocumentOwner")
+  uploadedFiles   FileAsset[]      @relation("FileUploader")
+
+  // teaching
+  courseTeaching     CourseTeacher[]
+  enrolments         Enrolment[]
+  slotsTaught        ScheduleSlot[]
+  lessonsTaught      Lesson[]
+  attendance         Attendance[]    @relation("AttendanceStudent")
+  attendanceMarked   Attendance[]    @relation("AttendanceMarker")
+  grades             Grade[]         @relation("GradeStudent")
+  gradesGiven        Grade[]         @relation("GradeGrader")
+  assessmentsCreated Assessment[]
+  assignmentsCreated Assignment[]
+  submissions        Submission[]    @relation("SubmissionStudent")
+  submissionsGraded  Submission[]    @relation("SubmissionGrader")
+  resourcesUploaded  Resource[]
+
+  // operations
+  meetingInvites    MeetingAttendee[] @relation("MeetingAttendeeUser")
+  meetingsOrganised Meeting[]
+  tasksAssigned     Task[]            @relation("TaskAssignee")
+  tasksCreated      Task[]            @relation("TaskCreator")
+  taskComments      TaskComment[]
+  leaveRequests     LeaveRequest[]    @relation("LeaveEmployee")
+  leaveReviewed     LeaveRequest[]    @relation("LeaveReviewer")
+  eventsCreated     CalendarEvent[]
+
+  // accommodation & finance
+  placements Placement[]
+  invoices   Invoice[]
+  payments   Payment[]
+
+  // messaging
+  conversationsCreated Conversation[]
+  participations       ConversationParticipant[]
+  messages             Message[]
+
+  documentsUploaded PersonDocument[] @relation("DocumentUploader")
+
+  @@index([role, isActive])
+  @@index([lastName, firstName])
+  @@map("users")
+}
+
+model EmployeeProfile {
+  userId         String       @id
+  staffNumber    String       @unique // STF-0001
+  jobTitle       String?      @db.VarChar(100)
+  department     String?      @db.VarChar(100)
+  specialization String?      @db.VarChar(150)
+  startDate      DateTime?    @db.Date
+  permissions    Permission[] // ignored for ADMIN (implicitly all) and TEACHER
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("employee_profiles")
+}
+
+model StudentProfile {
+  userId                String     @id
+  studentNumber         String     @unique // STU-0001
+  dateOfBirth           DateTime?  @db.Date
+  nationality           String?    @db.VarChar(80)
+  firstLanguage         String?    @db.VarChar(80)
+  cefrLevel             CefrLevel?
+  street                String?    @db.VarChar(200)
+  city                  String?    @db.VarChar(100)
+  postcode              String?    @db.VarChar(20)
+  country               String?    @db.VarChar(100)
+  emergencyName         String?    @db.VarChar(120)
+  emergencyRelationship String?    @db.VarChar(60)
+  emergencyPhone        String?    @db.VarChar(40)
+  emergencyEmail        String?
+  medicalConditions     String?
+  allergies             String?
+  medications           String?
+  medicalNotes          String?
+  photoConsent          Boolean    @default(false)
+  mediaConsent          Boolean    @default(false)
+  dataProcessingConsent Boolean    @default(false)
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("student_profiles")
+}
+
+model PersonDocument {
+  id           String   @id @default(cuid())
+  userId       String
+  fileId       String   @unique
+  label        String?  @db.VarChar(120)
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  user       User      @relation("DocumentOwner", fields: [userId], references: [id], onDelete: Cascade)
+  file       FileAsset @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  uploadedBy User      @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@map("person_documents")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique // sha256 of the raw token
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+/// Monotonic counters for human-readable references (never reused, unlike count()+1).
+model Counter {
+  key       String @id // student | staff | invoice | payment | income | expense
+  nextValue Int    @default(1)
+
+  @@map("counters")
+}
+
+// ─── Files ────────────────────────────────────────────────────────────────────
+
+/// Metadata for an uploaded file. Access is decided by whichever record references it.
+model FileAsset {
+  id           String   @id @default(cuid())
+  storageKey   String   @unique // path relative to STORAGE_DIR
+  originalName String
+  mimeType     String
+  size         Int
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  uploadedBy User @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  profileOf          User?               @relation("ProfileImage")
+  personDocument     PersonDocument?
+  assignmentFile     AssignmentFile?
+  submissionFile     SubmissionFile?
+  resource           Resource?
+  accommodationImage AccommodationImage?
+  expenseFile        ExpenseFile?
+  messageAttachment  MessageAttachment?
+
+  @@map("file_assets")
+}
+
+// ─── School & rooms ───────────────────────────────────────────────────────────
+
+/// Singleton row (id = 1).
+model School {
+  id                Int      @id @default(1)
+  legalName         String?
+  tradingName       String?
+  email             String?
+  phone             String?
+  website           String?
+  street            String?
+  city              String?
+  postcode          String?
+  country           String?  @default("United Kingdom")
+  companiesHouseNo  String?
+  vatRegistered     Boolean  @default(false)
+  vatNumber         String?
+  vatRate           Decimal  @default(20) @db.Decimal(5, 2)
+  charityNo         String?
+  bankName          String?
+  bankAccountName   String?
+  bankAccountNumber String?
+  bankSortCode      String?
+  bankIban          String?
+  bankSwiftBic      String?
+  invoicePrefix     String   @default("INV-")
+  paymentTermsDays  Int      @default(30)
+  lateInterest      Decimal  @default(8) @db.Decimal(5, 2)
+  invoiceFooterNote String?  @default("Thank you for your payment.")
+  updatedAt         DateTime @updatedAt
+
+  @@map("school")
+}
+
+model Room {
+  id        String   @id @default(cuid())
+  name      String   @unique @db.VarChar(60)
+  capacity  Int?
+  type      RoomType @default(CLASSROOM)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  slots    ScheduleSlot[]
+  lessons  Lesson[]
+  meetings Meeting[]
+
+  @@map("rooms")
+}
+
+// ─── Courses, timetable, lessons ──────────────────────────────────────────────
+
+model Course {
+  id          String       @id @default(cuid())
+  code        String       @unique @db.VarChar(20)
+  name        String       @db.VarChar(120)
+  level       CefrLevel?
+  description String?
+  startDate   DateTime     @db.Date
+  endDate     DateTime     @db.Date
+  price       Decimal?     @db.Decimal(10, 2)
+  maxStudents Int?
+  status      CourseStatus @default(DRAFT)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  teachers       CourseTeacher[]
+  enrolments     Enrolment[]
+  slots          ScheduleSlot[]
+  lessons        Lesson[]
+  holidays       Holiday[]
+  assessments    Assessment[]
+  assignments    Assignment[]
+  resources      Resource[]
+  calendarEvents CalendarEvent[]
+  invoiceLines   InvoiceLine[]
+  conversation   Conversation?
+
+  @@index([status])
+  @@map("courses")
+}
+
+/// Many-to-many: a course can have several teachers; one may be the lead.
+model CourseTeacher {
+  courseId   String
+  teacherId  String
+  isLead     Boolean  @default(false)
+  assignedAt DateTime @default(now())
+
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  teacher User   @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+
+  @@id([courseId, teacherId])
+  @@index([teacherId])
+  @@map("course_teachers")
+}
+
+model Enrolment {
+  id          String          @id @default(cuid())
+  courseId    String
+  studentId   String
+  status      EnrolmentStatus @default(ACTIVE)
+  enrolledAt  DateTime        @default(now())
+  withdrawnAt DateTime?
+
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  student User   @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([courseId, studentId])
+  @@index([studentId, status])
+  @@map("enrolments")
+}
+
+/// Recurring weekly pattern — the single source of truth for a course's schedule.
+model ScheduleSlot {
+  id        String   @id @default(cuid())
+  courseId  String
+  dayOfWeek Int // ISO: 1 = Monday … 7 = Sunday
+  startTime String   @db.VarChar(5) // 'HH:MM'
+  endTime   String   @db.VarChar(5)
+  roomId    String?
+  teacherId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  course  Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  room    Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  teacher User?    @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  lessons Lesson[]
+
+  @@index([courseId])
+  @@map("schedule_slots")
+}
+
+/// A concrete, dated class. Generated from slots; attendance hangs off lessons.
+model Lesson {
+  id           String       @id @default(cuid())
+  courseId     String
+  slotId       String?
+  date         DateTime     @db.Date
+  startTime    String       @db.VarChar(5)
+  endTime      String       @db.VarChar(5)
+  roomId       String?
+  teacherId    String?
+  status       LessonStatus @default(SCHEDULED)
+  cancelReason String?
+  holidayId    String? // set when cancelled by a holiday, so deleting the holiday restores it
+  topic        String?      @db.VarChar(200)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  course     Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  slot       ScheduleSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  room       Room?        @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  teacher    User?        @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  holiday    Holiday?     @relation(fields: [holidayId], references: [id], onDelete: SetNull)
+  attendance Attendance[]
+
+  @@unique([slotId, date])
+  @@index([date])
+  @@index([courseId, date])
+  @@index([teacherId, date])
+  @@index([roomId, date])
+  @@map("lessons")
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  title     String   @db.VarChar(120)
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  courseId  String? // null = whole school closed
+  createdAt DateTime @default(now())
+
+  course  Course?  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  @@index([startDate, endDate])
+  @@map("holidays")
+}
+
+// ─── Teaching & learning ──────────────────────────────────────────────────────
+
+model Attendance {
+  id          String           @id @default(cuid())
+  lessonId    String
+  studentId   String
+  status      AttendanceStatus
+  minutesLate Int?
+  note        String?          @db.VarChar(300)
+  markedById  String
+  markedAt    DateTime         @default(now())
+
+  lesson   Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  student  User   @relation("AttendanceStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  markedBy User   @relation("AttendanceMarker", fields: [markedById], references: [id], onDelete: Restrict)
+
+  @@unique([lessonId, studentId])
+  @@index([studentId])
+  @@map("attendance")
+}
+
+model Assessment {
+  id               String         @id @default(cuid())
+  courseId         String
+  title            String         @db.VarChar(120)
+  type             AssessmentType
+  description      String?
+  date             DateTime       @db.Date
+  maxScore         Decimal        @db.Decimal(8, 2)
+  weight           Decimal        @default(0) @db.Decimal(5, 2) // percentage
+  resultsPublished Boolean        @default(false)
+  createdById      String
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  course    Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  createdBy User    @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  grades    Grade[]
+
+  @@index([courseId, date])
+  @@map("assessments")
+}
+
+model Grade {
+  id           String     @id @default(cuid())
+  assessmentId String
+  studentId    String
+  score        Decimal    @db.Decimal(8, 2)
+  cefrLevel    CefrLevel?
+  comment      String?
+  gradedById   String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student    User       @relation("GradeStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  gradedBy   User       @relation("GradeGrader", fields: [gradedById], references: [id], onDelete: Restrict)
+
+  @@unique([assessmentId, studentId])
+  @@index([studentId])
+  @@map("grades")
+}
+
+/// Homework
+model Assignment {
+  id           String    @id @default(cuid())
+  courseId     String
+  title        String    @db.VarChar(150)
+  instructions String
+  dueAt        DateTime
+  maxScore     Decimal?  @db.Decimal(8, 2)
+  allowLate    Boolean   @default(true)
+  publishedAt  DateTime? // null = draft, hidden from students
+  createdById  String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  course      Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  createdBy   User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  files       AssignmentFile[]
+  submissions Submission[]
+
+  @@index([courseId, dueAt])
+  @@map("assignments")
+}
+
+model AssignmentFile {
+  assignmentId String
+  fileId       String @unique
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  file       FileAsset  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([assignmentId, fileId])
+  @@map("assignment_files")
+}
+
+model Submission {
+  id           String           @id @default(cuid())
+  assignmentId String
+  studentId    String
+  text         String?
+  submittedAt  DateTime         @default(now())
+  isLate       Boolean          @default(false)
+  status       SubmissionStatus @default(SUBMITTED)
+  score        Decimal?         @db.Decimal(8, 2)
+  feedback     String?
+  gradedById   String?
+  gradedAt     DateTime?
+
+  assignment Assignment       @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student    User             @relation("SubmissionStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  gradedBy   User?            @relation("SubmissionGrader", fields: [gradedById], references: [id], onDelete: SetNull)
+  files      SubmissionFile[]
+
+  @@unique([assignmentId, studentId])
+  @@index([studentId])
+  @@map("submissions")
+}
+
+model SubmissionFile {
+  submissionId String
+  fileId       String @unique
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  file       FileAsset  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([submissionId, fileId])
+  @@map("submission_files")
+}
+
+/// Learning material for a course (an uploaded file or an external link).
+model Resource {
+  id           String       @id @default(cuid())
+  courseId     String
+  title        String       @db.VarChar(150)
+  description  String?
+  type         ResourceType
+  fileId       String?      @unique
+  url          String?
+  visibleFrom  DateTime?    @db.Date
+  uploadedById String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  course     Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  file       FileAsset? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  uploadedBy User       @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([courseId])
+  @@map("resources")
+}
+
+// ─── Staff operations ─────────────────────────────────────────────────────────
+
+model Meeting {
+  id          String   @id @default(cuid())
+  title       String   @db.VarChar(150)
+  description String?
+  startAt     DateTime
+  endAt       DateTime
+  roomId      String?
+  location    String?  @db.VarChar(150)
+  organizerId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  room      Room?             @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  organizer User              @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  attendees MeetingAttendee[]
+
+  @@index([startAt])
+  @@map("meetings")
+}
+
+model MeetingAttendee {
+  meetingId String
+  userId    String
+  response  MeetingResponse @default(PENDING)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user    User    @relation("MeetingAttendeeUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
+  @@index([userId])
+  @@map("meeting_attendees")
+}
+
+model Task {
+  id          String       @id @default(cuid())
+  title       String       @db.VarChar(150)
+  description String?
+  priority    TaskPriority @default(MEDIUM)
+  status      TaskStatus   @default(TODO)
+  dueDate     DateTime?    @db.Date
+  category    String?      @db.VarChar(60)
+  createdById String
+  assigneeId  String
+  completedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  createdBy User          @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignee  User          @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
+  comments  TaskComment[]
+
+  @@index([assigneeId, status])
+  @@map("tasks")
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  taskId    String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([taskId])
+  @@map("task_comments")
+}
+
+model LeaveRequest {
+  id           String      @id @default(cuid())
+  employeeId   String
+  type         LeaveType
+  startDate    DateTime    @db.Date
+  endDate      DateTime    @db.Date
+  status       LeaveStatus @default(PENDING)
+  reason       String?
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime    @default(now())
+
+  employee   User  @relation("LeaveEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@index([status, startDate])
+  @@map("leave_requests")
+}
+
+model CalendarEvent {
+  id          String        @id @default(cuid())
+  title       String        @db.VarChar(150)
+  description String?
+  startAt     DateTime
+  endAt       DateTime?
+  allDay      Boolean       @default(false)
+  location    String?       @db.VarChar(150)
+  color       String        @default("#4A90D9") @db.VarChar(7)
+  type        EventType     @default(EVENT)
+  audience    EventAudience @default(ALL)
+  courseId    String?
+  createdById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  course    Course? @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  createdBy User    @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([startAt])
+  @@index([audience, courseId])
+  @@map("calendar_events")
+}
+
+// ─── Accommodation ────────────────────────────────────────────────────────────
+
+model Accommodation {
+  id            String    @id @default(cuid())
+  propertyName  String    @db.VarChar(150)
+  street        String?
+  city          String?
+  postcode      String?
+  country       String?
+  roomType      String?   @db.VarChar(60)
+  capacity      Int       @default(1)
+  pricePerWeek  Decimal?  @db.Decimal(10, 2)
+  availableFrom DateTime? @db.Date
+  amenities     String?
+  description   String?
+  landlordName  String?
+  landlordPhone String?
+  landlordEmail String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  images     AccommodationImage[]
+  placements Placement[]
+
+  @@map("accommodations")
+}
+
+model AccommodationImage {
+  accommodationId String
+  fileId          String @unique
+  sortOrder       Int    @default(0)
+
+  accommodation Accommodation @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  file          FileAsset     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([accommodationId, fileId])
+  @@map("accommodation_images")
+}
+
+/// A student staying at a property for a date range.
+model Placement {
+  id              String          @id @default(cuid())
+  accommodationId String
+  studentId       String
+  startDate       DateTime        @db.Date
+  endDate         DateTime        @db.Date
+  status          PlacementStatus @default(BOOKED)
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  accommodation Accommodation @relation(fields: [accommodationId], references: [id], onDelete: Restrict)
+  student       User          @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  invoiceLines  InvoiceLine[]
+
+  @@index([accommodationId, startDate, endDate])
+  @@index([studentId])
+  @@map("placements")
+}
+
+// ─── Finance ──────────────────────────────────────────────────────────────────
+
+model Invoice {
+  id        String        @id @default(cuid())
+  number    String        @unique // school.invoicePrefix + counter
+  studentId String
+  issueDate DateTime      @db.Date
+  dueDate   DateTime?     @db.Date
+  status    InvoiceStatus @default(DRAFT)
+  subtotal  Decimal       @default(0) @db.Decimal(10, 2)
+  vatTotal  Decimal       @default(0) @db.Decimal(10, 2)
+  total     Decimal       @default(0) @db.Decimal(10, 2)
+  notes     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  student  User          @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  lines    InvoiceLine[]
+  payments Payment[]
+
+  @@index([studentId, status])
+  @@index([status, dueDate])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  description String  @db.VarChar(200)
+  courseId    String?
+  placementId String?
+  quantity    Decimal @db.Decimal(10, 2)
+  unitPrice   Decimal @db.Decimal(10, 2)
+  vatRate     Decimal @default(0) @db.Decimal(5, 2)
+  lineTotal   Decimal @db.Decimal(10, 2) // net + VAT
+  sortOrder   Int     @default(0)
+
+  invoice   Invoice    @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  course    Course?    @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  placement Placement? @relation(fields: [placementId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId])
+  @@map("invoice_lines")
+}
+
+/// Money in from students (optionally against an invoice).
+model Payment {
+  id        String        @id @default(cuid())
+  reference String        @unique // PAY-0001
+  studentId String?
+  invoiceId String?
+  amount    Decimal       @db.Decimal(10, 2)
+  date      DateTime      @db.Date
+  method    PaymentMethod @default(BANK_TRANSFER)
+  status    PaymentStatus @default(COMPLETED)
+  notes     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  student User?    @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@index([studentId])
+  @@index([date])
+  @@map("payments")
+}
+
+/// Other money in (grants, sundry income) not tied to an invoice.
+model Income {
+  id          String         @id @default(cuid())
+  reference   String         @unique // INC-0001
+  source      String         @db.VarChar(150)
+  category    IncomeCategory @default(OTHER)
+  amount      Decimal        @db.Decimal(10, 2)
+  date        DateTime       @db.Date
+  method      PaymentMethod  @default(BANK_TRANSFER)
+  description String?
+  notes       String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([date])
+  @@map("incomes")
+}
+
+/// Money out.
+model Expense {
+  id          String          @id @default(cuid())
+  reference   String          @unique // EXP-0001
+  supplier    String          @db.VarChar(150)
+  category    ExpenseCategory @default(OTHER)
+  amount      Decimal         @db.Decimal(10, 2)
+  vatAmount   Decimal?        @db.Decimal(10, 2)
+  date        DateTime        @db.Date
+  method      PaymentMethod   @default(BANK_TRANSFER)
+  description String?
+  notes       String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  files ExpenseFile[]
+
+  @@index([date])
+  @@map("expenses")
+}
+
+model ExpenseFile {
+  expenseId String
+  fileId    String @unique
+
+  expense Expense   @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  file    FileAsset @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([expenseId, fileId])
+  @@map("expense_files")
+}
+
+// ─── Messaging ────────────────────────────────────────────────────────────────
+
+model Conversation {
+  id            String           @id @default(cuid())
+  type          ConversationType
+  title         String?          @db.VarChar(100)
+  courseId      String?          @unique // COURSE conversations: one per course
+  directKey     String?          @unique // DIRECT: the two user ids sorted and joined with ':'
+  createdById   String
+  lastMessageAt DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+
+  course       Course?                   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  createdBy    User                      @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@index([lastMessageAt])
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  conversationId String
+  userId         String
+  lastReadAt     DateTime @default(now())
+  joinedAt       DateTime @default(now())
+  isModerator    Boolean  @default(false)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String    @id @default(cuid())
+  conversationId String
+  senderId       String
+  body           String
+  editedAt       DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User                @relation(fields: [senderId], references: [id], onDelete: Restrict)
+  attachments  MessageAttachment[]
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model MessageAttachment {
+  messageId String
+  fileId    String @unique
+
+  message Message   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  file    FileAsset @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, fileId])
+  @@map("message_attachments")
+}
